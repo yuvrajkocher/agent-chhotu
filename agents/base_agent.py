@@ -21,6 +21,11 @@ from utils.logger import logger
 
 load_dotenv()
 
+
+class AgentExecutionError(RuntimeError):
+    """Raised when an agent fails to generate a response."""
+
+
 class BaseAgent(ABC):
     """
     Abstract base class for all agents.
@@ -147,20 +152,29 @@ class BaseAgent(ABC):
         return tools
     
     async def generate_response(self, query: str | dict,
-                                thread_id: str = "1") -> Any:
+                                thread_id: str = "1",
+                                recursion_limit: int | None = None) -> Any:
         """
         Asynchronously generates a response for a user query by streaming agent steps.
 
         Args:
             query (str | dict): The user input or state dictionary to process.
+            thread_id (str): Conversation thread identifier for checkpointing.
+            recursion_limit (int | None): Maximum graph steps before aborting.
 
         Returns:
             Any: The text content of the final AI message if successful.
         """
+        limit = recursion_limit or int(os.environ.get("AGENT_RECURSION_LIMIT", "15"))
+        config = {
+            "configurable": {"thread_id": thread_id},
+            "recursion_limit": limit,
+        }
         try:
-            async for step in self.agent_executor.astream({"messages": [{"role": "user", "content": query}]},
-                                                          config={"configurable": {"thread_id": thread_id}}
-                                                          ):
+            async for step in self.agent_executor.astream(
+                {"messages": [{"role": "user", "content": query}]},
+                config=config,
+            ):
                     
                 for update in step.values():
                     for message in update.get("messages", []):
@@ -173,9 +187,14 @@ class BaseAgent(ABC):
                         else:
                             message.pretty_print()
 
-                        
+            raise AgentExecutionError(
+                f"{self.agent_type.value} agent completed without producing a text response."
+            )
+        except AgentExecutionError:
+            raise
         except Exception as e:
             logger.error(f"Error generating response: {e}", exc_info=True)
+            raise AgentExecutionError(f"Failed to generate response: {e}") from e
 
     
 class BaseStructuredAgent(BaseAgent):

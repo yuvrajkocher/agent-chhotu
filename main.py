@@ -1,17 +1,15 @@
 import os
 import asyncio
 import base64
-from typing import Optional
 import mlflow
 from colorama import Fore, Style, init
 from dotenv import load_dotenv
-from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from agents.master_agent import MasterAgent
-from agents.middleware.middlewares import get_state
 from state.states import CustomAgentState
 from schema.model_provider import ModelProvider
-from utils.logger import logger
 from utils.common import get_db_uri
+from utils.logger import logger
 load_dotenv()
 
 mlflow.set_tracking_uri(os.environ.get("MLFLOW_TRACKING_URI", "http://localhost:5000"))
@@ -26,7 +24,7 @@ class SwiggyAgentCLI:
         self.agent = agent
         self.session_active = True
 
-    def _format_user_input(self, text: str, image_path: Optional[str] = None):
+    def _format_user_input(self, text: str, image_path: str | None = None):
         """
         Formats the input to match the working 'messages' structure.
         """
@@ -63,11 +61,7 @@ class SwiggyAgentCLI:
             return ""
 
     async def start(self):
-        """
-        Starts the CLI session. 
-
-        T
-        """
+        """Starts the interactive CLI session."""
         print(Fore.GREEN + Style.BRIGHT + "=== Swiggy Master Orchestrator CLI ===")
         print("Type 'exit' to quit. Use 'img:path/to/image.jpg message' for multimodal queries.")
         
@@ -113,18 +107,18 @@ if __name__ == "__main__":
     async def main():
         model_name = os.environ.get("MASTER_AGENT_MODEL", "gpt-4")
         model_provider = os.environ.get("MASTER_AGENT_MODEL_PROVIDER", "google_genai")
-        checkpointer = InMemorySaver()
-        # store = 
-        master_agent = MasterAgent(model_name=model_name,
-                               model_provider=ModelProvider(model_provider),
-                               agent_config={"checkpointer": checkpointer,
-                                             "state_schema": CustomAgentState,
-                                            #  "middleware": [get_state]
+        async with AsyncPostgresSaver.from_conn_string(get_db_uri()) as checkpointer:
+            await checkpointer.setup()
+            master_agent = MasterAgent(
+                model_name=model_name,
+                model_provider=ModelProvider(model_provider),
+                agent_config={
+                    "checkpointer": checkpointer,
+                    "state_schema": CustomAgentState,
+                },
+            )
 
-                                             },                                          
-                                             )
-    
-        cli = SwiggyAgentCLI(master_agent)
-        await cli.start()
+            cli = SwiggyAgentCLI(master_agent)
+            await cli.start()
 
     asyncio.run(main())

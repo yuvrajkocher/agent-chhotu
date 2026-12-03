@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 from langchain_core.callbacks import get_usage_metadata_callback
 from langchain_core.prompts import PromptTemplate
 
-from agents.base_agent import BaseAgent
+from agents.base_agent import AgentExecutionError, BaseAgent
 from mcp_client.mcp_client import SwiggyMCPManager
 from schema.agent_type import AgentType
 from schema.model_provider import ModelProvider
@@ -86,27 +86,33 @@ class SwiggyAgent(BaseAgent):
         return mcp_tools
 
     @override
-    async def generate_response(self, request: str) -> str:
+    async def generate_response(self, request: str, recursion_limit: int | None = None) -> str:
         """
         Generates a response for a food delivery or restaurant-related request.
 
         Args:
             request (str): The user query string.
+            recursion_limit (int | None): Maximum graph steps before aborting.
 
         Returns:
             str: The agent's generated text response.
         """
         inputs = {"messages": [{"role": "user", "content": request}]}
+        limit = recursion_limit or int(os.environ.get("AGENT_RECURSION_LIMIT", "15"))
 
         try:
             logger.info(f"Generating response for query: {request}")
             with get_usage_metadata_callback() as callback:
-                response = await self.agent_executor.ainvoke(inputs)
+                response = await self.agent_executor.ainvoke(
+                    inputs,
+                    config={"recursion_limit": limit},
+                )
                 logger.info(callback.usage_metadata)
                 return response["messages"][-1].text
             
         except Exception as e:
             logger.error(f"Error generating response: {e}", exc_info=True)
+            raise AgentExecutionError(f"SwiggyAgent failed: {e}") from e
         
     
 async def get_swiggy_agent(model_params: dict | None = None,

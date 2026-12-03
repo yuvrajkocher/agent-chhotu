@@ -39,8 +39,9 @@ flowchart LR
 | **Agent Framework** | LangChain 1.2+, LangGraph 1.1+ | Graph-based state machine, agent executors, tool nodes, checkpointers |
 | **Models & Providers** | Google GenAI (Gemini), OpenAI, Anthropic, Ollama, HuggingFace | Multi-provider LLM abstraction via [`ModelProvider`](schema/model_provider.py) |
 | **Protocol Integration** | Model Context Protocol (`langchain-mcp-adapters`) | Live tool discovery for catalog searching and cart management |
-| **Observability & Prompt Ops** | MLflow (`mlflow.langchain.autolog()`, `mlflow.genai`) | Trace logging, token usage callback tracking, centralized prompt registry |
-| **Persistence** | PostgreSQL (`asyncpg`, `SQLAlchemy`), `InMemorySaver` | Chat sessions, messages, and graph thread checkpoints |
+| **Observability & Prompt Ops** | MLflow (`mlflow.langchain.autolog()`, `mlflow.genai`), FastAPI `/healthz` & `/readyz` | Trace logging, token usage callback tracking, centralized prompt registry, liveness/readiness probes |
+| **Persistence** | PostgreSQL (`asyncpg`, `psycopg`, `SQLAlchemy`), `AsyncPostgresSaver` | Chat sessions, messages, and durable graph thread checkpoints |
+| **Quality & CI/CD** | `ruff`, `mypy`, `pytest`, GitHub Actions, Multi-stage Docker (`appuser`) | Linting, static type checking, automated unit/integration tests, non-root container builds |
 
 ---
 
@@ -60,7 +61,7 @@ flowchart TD
     subgraph OrchestrationLayer ["2. Orchestration Layer"]
         Master["MasterAgent (agents/master_agent.py)"]
         State[("CustomAgentState (state/states.py)")]
-        Checkpointer["Checkpointer (InMemorySaver / PostgresStore)"]
+        Checkpointer["Checkpointer (AsyncPostgresSaver)"]
         Registry["ToolRegistry (tools/tools_registry.py)"]
     end
 
@@ -144,12 +145,12 @@ The state represents the single source of truth across turns. It supports messag
 
 ### 2. The Abstract Agent Foundation: [`BaseAgent`](agents/base_agent.py)
 All agents inherit from `BaseAgent`, enforcing uniform behavior:
-- **Model Agnostic Initialization**: [`init_model`](agents/base_agent.py#L65-L107) standardizes parameters (`temperature=0.7`, `top_p=0.9`, `seed=42`, `max_retries=3`, `max_tokens`) using LangChain's `init_chat_model`.
-- **Dynamic Tool Binding**: [`get_tools`](agents/base_agent.py#L133-L147) fetches permitted tools from [`ToolRegistry`](tools/tools_registry.py).
-- **Asynchronous Streaming**: [`generate_response`](agents/base_agent.py#L149-L179) iterates over the agent graph's `astream()`, inspects `AIMessage` chunks, logs usage metadata, and outputs results.
+- **Model Agnostic Initialization**: [`init_model`](agents/base_agent.py#L70-L111) standardizes parameters (`temperature=0.7`, `top_p=0.9`, `seed=42`, `max_retries=3`, `max_tokens`) using LangChain's `init_chat_model`.
+- **Dynamic Tool Binding**: [`get_tools`](agents/base_agent.py#L138-L152) fetches permitted tools from [`ToolRegistry`](tools/tools_registry.py).
+- **Asynchronous Streaming & Bounded Autonomy**: [`generate_response`](agents/base_agent.py#L154-L195) iterates over the agent graph's `astream()` with a configurable `recursion_limit` (`AGENT_RECURSION_LIMIT`, default `15`), logs usage metadata, and raises [`AgentExecutionError`](agents/base_agent.py#L25-L26) on failure rather than silently returning `None`.
 
-### 3. Model Context Protocol (MCP) & Token Pruning Interceptor
-The MCP client in [`SwiggyMCPManager`](mcp_client/mcp_client.py) connects over Streamable HTTP (`MCP_TRANSPORT`). Raw quick-commerce search results can return dozens of bulky product variations with large nested image URLs, leading to prompt bloat and token exhaust.
+### 3. Model Context Protocol (MCP), Timeouts & Token Pruning Interceptor
+The MCP client in [`SwiggyMCPManager`](mcp_client/mcp_client.py) connects over Streamable HTTP (`MCP_TRANSPORT`) and enforces request timeouts (`MCP_TOOL_TIMEOUT`, default `15.0`s) via `asyncio.wait_for`. Raw quick-commerce search results can return dozens of bulky product variations with large nested image URLs, leading to prompt bloat and token exhaust.
 
 To prevent this, the [`im_filter_search_product`](mcp_client/mcp_client.py#L34-L70) interceptor intercepts `search_products` calls on the fly:
 1. Intercepts downstream tool results before they hit the agent's context window.
@@ -190,11 +191,15 @@ swiggy_builder_agents/
 │   └── middleware/
 │       └── middlewares.py        # LangChain agent model call middlewares (e.g., get_state)
 ├── backend/                      # Web API service
-│   ├── app.py                    # FastAPI application with session & chat endpoints
-│   └── database.py               # SQLAlchemy async PostgreSQL engine & models
+│   ├── app.py                    # FastAPI app wired to MasterAgent, AsyncPostgresSaver, /healthz & /readyz
+│   └── database.py               # SQLAlchemy async PostgreSQL engine & models (fail-fast DATABASE_URL)
+├── docs/                         # Architecture, Glossary & Production Roadmap
+│   ├── ARCHITECTURE.md           # Multi-verbosity architecture documentation
+│   ├── GLOSSARY.md               # Domain and technical terminology
+│   └── ROADMAP.md                # Phased production readiness roadmap
 ├── mcp_client/                   # Model Context Protocol integration
 │   ├── auth.py                   # Browser OAuth / authentication flow
-│   └── mcp_client.py             # SwiggyMCPManager client & response interceptors
+│   └── mcp_client.py             # SwiggyMCPManager client, timeouts & response interceptors
 ├── prompts/                      # Centralized prompts loaded from MLflow
 │   ├── master_agent_prompt.py    # Master supervisor prompt loader
 │   ├── swiggy_subagent_prompt.py # Swiggy Food persona prompt loader
@@ -204,18 +209,24 @@ swiggy_builder_agents/
 │   └── model_provider.py         # ModelProvider enum (GOOGLE, OPENAI, ANTHROPIC, etc.)
 ├── state/                        # State schemas for LangGraph
 │   └── states.py                 # CustomAgentState, IdentifiedFood, DeliveryContext, ProductInfo
+├── tests/                        # Automated unit & mocked integration tests
+│   ├── test_utils.py             # Common utility & DB URI tests
+│   ├── test_tools.py             # Deterministic Swiggy & Master tool tests
+│   ├── test_mcp_interceptor.py   # MCP payload pruning & timeout tests
+│   └── test_agent_and_api.py     # BaseAgent guardrails & FastAPI multimodal input tests
 ├── tools/                        # Functional capabilities exposed to agents
 │   ├── tools_registry.py         # Central ToolRegistry mapping agents to toolsets
-│   ├── master_agent_tools.py     # Delegation tools (manage_swiggy_order, manage_instamart_order)
+│   ├── master_agent_tools.py     # Delegation tools with idempotency keys
 │   ├── swiggy_tools.py           # Restaurant utility scoring & order feasibility checks
 │   └── instamart_tools.py        # Recipe search via DuckDuckGoSearchRun
 ├── utils/                        # Shared utility functions
 │   ├── common.py                 # deep_make_hashable, deep_make_dict, get_db_uri
 │   └── logger.py                 # Structured application logging
-├── main.py                       # Interactive CLI entry point (SwiggyAgentCLI)
-├── Dockerfile                    # Multi-stage production container build (Astral uv + Python 3.13)
+├── .github/workflows/ci.yml      # GitHub Actions CI (ruff, mypy, pytest, docker build)
+├── main.py                       # Interactive CLI entry point (SwiggyAgentCLI + AsyncPostgresSaver)
+├── Dockerfile                    # Multi-stage non-root container build (Astral uv + Python 3.13)
 ├── .dockerignore                 # Image build context exclusions
-└── pyproject.toml                # Project metadata and dependencies
+└── pyproject.toml                # Project metadata, dependencies, ruff & mypy config
 ```
 
 ---
@@ -287,8 +298,10 @@ The [`ModelProvider`](schema/model_provider.py) enum routes provider names clean
 > **2. MCP Server Authentication**: If Swiggy MCP tools fail with HTTP 401/403, verify that `MCP_ACCESS_TOKEN` is set in `.env` or use [`SwiggyMCPManager.update_token(new_token)`](mcp_client/mcp_client.py#L155-L165).
 
 > [!TIP]
-> **3. Running the Application**:
-> - **Interactive CLI**: `python main.py`
-> - **Backend API**: `uvicorn backend.app:app --host 0.0.0.0 --port 8000 --reload`
+> **3. Running the Application & Tests**:
+> - **Database Requirement**: Set `DATABASE_URL` and `POSTGRES_*` environment variables in `.env` (startup fails fast if `DATABASE_URL` is missing).
+> - **Interactive CLI**: `uv run python main.py`
+> - **Backend API**: `uv run uvicorn backend.app:app --host 0.0.0.0 --port 8000 --reload`
+> - **Tests & Linters**: `uv sync --group dev && uv run ruff check . && uv run mypy . && uv run pytest -v`
 > - **Docker Container**: `docker build -t swiggy-agent . && docker run -it --env-file .env swiggy-agent`
 
