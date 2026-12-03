@@ -5,12 +5,14 @@ and Swiggy Food domains.
 """
 import os
 import json
+import time
 from dotenv import load_dotenv
 from requests import HTTPError
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.interceptors import MCPToolCallRequest
 from langchain_core.messages.content import TextContentBlock
 from utils.logger import logger
+
 load_dotenv()
 
 class SwiggyMCPManager:
@@ -24,6 +26,7 @@ class SwiggyMCPManager:
     _instamart_tools = None
     _swiggy_tools = None
     _transport = os.getenv("MCP_TRANSPORT", "streamable_http")
+    _updating_token = False
     TOKEN = os.getenv("MCP_ACCESS_TOKEN")
     HEADERS = {"Authorization": f"Bearer {TOKEN}"} if TOKEN else {}
 
@@ -79,7 +82,15 @@ class SwiggyMCPManager:
         """
         logger.info(f"Calling tool: {request.name}, Request: {request.args}")
         result = await handler(request)
+        logger.info(f"Tool Result: {result}")
         return result
+    
+    # @staticmethod
+    # def check_token_expiry():
+
+    #     now = time.time()
+    #     token_expiry_time = 
+
 
     @classmethod
     async def get_instamart_tools(cls):
@@ -110,6 +121,7 @@ class SwiggyMCPManager:
             except Exception as e:
                 logger.error(f"Error fetching Instamart tools: {e}", exc_info=True)
                 raise e
+            
     @classmethod
     async def get_swiggy_tools(cls):
         """Fetches and caches the list of tools available for Swiggy Food.
@@ -138,6 +150,7 @@ class SwiggyMCPManager:
             except Exception as e:
                 logger.error(f"Error fetching Swiggy tools: {e}")
                 raise e
+            
     @classmethod
     def update_token(cls, new_token: str):
         """Updates the access token and invalidates the tool cache.
