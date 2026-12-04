@@ -22,7 +22,10 @@ The internal moniker for the conversational AI system. It refers to the end-to-e
 An architectural design pattern where a central agent ([`MasterAgent`](agents/master_agent.py)) oversees execution, breaks down complex user goals, and delegates sub-tasks to domain-specific agents ([`SwiggyAgent`](agents/swiggy_subagent.py), [`InstaMartAgent`](agents/instamart_subagent.py)) via LangChain tools.
 
 ### BaseAgent
-The abstract base class defined in [`agents/base_agent.py`](agents/base_agent.py). It standardizes LLM initialization via `init_chat_model`, dynamic tool attachment via [`ToolRegistry`](tools/tools_registry.py), and asynchronous streaming response generation.
+The abstract base class defined in [`agents/base_agent.py`](agents/base_agent.py). It standardizes LLM initialization via `init_chat_model`, dynamic tool attachment via [`ToolRegistry`](tools/tools_registry.py), bounded asynchronous streaming (`recursion_limit`), and explicit error propagation.
+
+### AgentExecutionError
+A typed `RuntimeError` subclass defined in [`agents/base_agent.py`](agents/base_agent.py#L25-L26) raised whenever an agent fails or completes a graph run without producing a text response, preventing silent `None` returns.
 
 ### BaseStructuredAgent
 A specialized subclass of [`BaseAgent`](agents/base_agent.py) designed for agents that must produce output strictly adhering to a Pydantic schema rather than unstructured text.
@@ -84,8 +87,8 @@ A Pydantic data model ([`state/states.py`](state/states.py#L18-L23)) representin
 ### ProductInfo
 A Pydantic model ([`state/states.py`](state/states.py#L25-L31)) representing a purchasable Instamart catalog item, including `spin_id`, `name`, `price`, `quantity`, and dark `store_id`.
 
-### Checkpointer
-A persistence adapter (such as `InMemorySaver` or `PostgresStore`) that records snapshots of the agent state graph at each step. Enables multi-turn conversations, state rollback, and Human-in-the-Loop workflows.
+### Checkpointer (`AsyncPostgresSaver`)
+A durable persistence adapter from `langgraph-checkpoint-postgres` that records snapshots of the agent state graph in PostgreSQL at each step. Used in both [`main.py`](main.py) and [`backend/app.py`](backend/app.py) to enable resumable multi-turn conversations and Human-in-the-Loop workflows across restarts.
 
 ### Thread ID (`thread_id`)
 A unique key passed in the LangGraph invocation configuration (`config={"configurable": {"thread_id": ...}}`) to isolate and retrieve conversation history for a specific session.
@@ -135,5 +138,19 @@ Centralized version-controlled prompt management. Prompts are maintained in MLfl
 Utility functions in [`utils/common.py`](utils/common.py) that recursively convert nested dictionaries into `frozenset` tuples and vice versa. This enables caching factory functions with `@alru_cache` despite complex dictionary arguments.
 
 ### FastAPI Lifespan Manager
-An asynchronous context manager in [`backend/app.py`](backend/app.py#L15-L29) managing startup (directory creation, database table migrations) and shutdown (connection pool disposal) lifecycles.
+An asynchronous context manager in [`backend/app.py`](backend/app.py#L43-L66) managing startup (directory creation, database table migrations, `AsyncPostgresSaver` setup, `MasterAgent` initialization) and shutdown (connection pool disposal) lifecycles.
+
+### Bounded Autonomy (`AGENT_RECURSION_LIMIT` & `MCP_TOOL_TIMEOUT`)
+Execution guardrails that prevent runaway agent loops and hanging network calls:
+- `AGENT_RECURSION_LIMIT` (default `15`): Caps the maximum LangGraph steps per turn in [`BaseAgent`](agents/base_agent.py) and sub-agents.
+- `MCP_TOOL_TIMEOUT` (default `15.0`s): Enforces `asyncio.wait_for` timeouts on MCP tool discovery and execution in [`SwiggyMCPManager`](mcp_client/mcp_client.py).
+
+### Idempotency Key (`idempotency_key`)
+An optional deduplication UUID accepted by order-delegating tools ([`manage_instamart_order`](tools/master_agent_tools.py), [`manage_swiggy_order`](tools/master_agent_tools.py)) to safely trace and prevent duplicate order-mutating operations across retries.
+
+### Health & Readiness Probes (`/healthz`, `/readyz`)
+Standard Kubernetes/container orchestration endpoints exposed in [`backend/app.py`](backend/app.py#L182-L204): `/healthz` confirms the API process is alive, while `/readyz` verifies PostgreSQL connectivity and `MasterAgent` initialization.
+
+### Non-Root Container User (`appuser`)
+A dedicated unprivileged Linux user (`uid=1000`, `gid=1000`) configured in [`Dockerfile`](Dockerfile#L38-L45) so the containerized application never runs as `root`.
 

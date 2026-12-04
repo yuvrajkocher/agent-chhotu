@@ -35,9 +35,15 @@ ENV PYTHONUNBUFFERED=1 \
 # Copy installed dependencies from builder's site-packages to system site-packages
 COPY --from=builder /app/.venv/lib/python3.13/site-packages/ /usr/local/lib/python3.13/site-packages/
 
+# Create a non-root user for runtime security
+RUN groupadd --gid 1000 appuser && \
+    useradd --uid 1000 --gid 1000 --create-home --no-log-init appuser
+
 # Copy the application source files into the container
-COPY . /app
-RUN pip show mlflow
+COPY --chown=appuser:appuser . /app
+
+USER appuser
+
 # Run the CLI application
 #CMD ["python", "-m", "mlflow" ,"server", "--port", "5000", "&&", "python", "main.py"]
 CMD python -m mlflow server --host 0.0.0.0 --port 5000 & sleep 3 && python main.py

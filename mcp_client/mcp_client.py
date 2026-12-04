@@ -3,14 +3,13 @@ This module manages the Model Context Protocol (MCP) clients for Swiggy services
 It handles tool discovery, caching, and result filtering for both Instamart 
 and Swiggy Food domains.
 """
+import asyncio
 import os
 import json
-import time
 from dotenv import load_dotenv
 from requests import HTTPError
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.interceptors import MCPToolCallRequest
-from langchain_core.messages.content import TextContentBlock
 from utils.logger import logger
 
 load_dotenv()
@@ -27,6 +26,7 @@ class SwiggyMCPManager:
     _swiggy_tools = None
     _transport = os.getenv("MCP_TRANSPORT", "streamable_http")
     _updating_token = False
+    TOOL_TIMEOUT = float(os.getenv("MCP_TOOL_TIMEOUT", "15.0"))
     TOKEN = os.getenv("MCP_ACCESS_TOKEN")
     HEADERS = {"Authorization": f"Bearer {TOKEN}"} if TOKEN else {}
 
@@ -49,7 +49,10 @@ class SwiggyMCPManager:
             token consumption.
         """
         
-        result = await handler(request)
+        result = await asyncio.wait_for(
+            handler(request),
+            timeout=SwiggyMCPManager.TOOL_TIMEOUT,
+        )
         logger.info(f"Calling tool: {request.name}")
 
         if request.name == "search_products":
@@ -81,16 +84,12 @@ class SwiggyMCPManager:
             The tool execution result.
         """
         logger.info(f"Calling tool: {request.name}, Request: {request.args}")
-        result = await handler(request)
+        result = await asyncio.wait_for(
+            handler(request),
+            timeout=SwiggyMCPManager.TOOL_TIMEOUT,
+        )
         logger.info(f"Tool Result: {result}")
         return result
-    
-    # @staticmethod
-    # def check_token_expiry():
-
-    #     now = time.time()
-    #     token_expiry_time = 
-
 
     @classmethod
     async def get_instamart_tools(cls):
@@ -113,7 +112,10 @@ class SwiggyMCPManager:
             )
 
             try:
-                cls._instamart_tools = await client.get_tools()
+                cls._instamart_tools = await asyncio.wait_for(
+                    client.get_tools(),
+                    timeout=cls.TOOL_TIMEOUT,
+                )
                 return cls._instamart_tools
             except HTTPError as e:
                 logger.error(f"HTTP error occurred while fetching Instamart tools: {e}")
@@ -141,7 +143,10 @@ class SwiggyMCPManager:
             tool_interceptors=[SwiggyMCPManager.swiggy_interceptor]
             )
             try:
-                cls._swiggy_tools = await client.get_tools()
+                cls._swiggy_tools = await asyncio.wait_for(
+                    client.get_tools(),
+                    timeout=cls.TOOL_TIMEOUT,
+                )
                 return cls._swiggy_tools
 
             except HTTPError as e:

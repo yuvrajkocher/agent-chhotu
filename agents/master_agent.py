@@ -4,12 +4,8 @@ in the Swiggy Builder ecosystem. It is responsible for analyzing user intent,
 managing delivery context, and routing requests to specialized sub-agents.
 """
 import os
-from collections.abc import Callable
 from dotenv import load_dotenv
-from langchain.tools import tool
 from langchain_core.prompts import PromptTemplate
-from langchain_core.messages import SystemMessage, BaseMessage
-# from langchain_google_genai import create_context_cache
 from agents.base_agent import BaseAgent
 from prompts.master_agent_prompt import system_prompt as master_agent_prompt
 from schema.agent_type import AgentType
@@ -57,22 +53,9 @@ class MasterAgent(BaseAgent):
         self.model = self.init_model(model_name=self.model_name, 
                                      model_provider=self.model_provider, 
                                      model_params=self.model_params)
-        
-        # self.cache = create_context_cache(
-        #     model=self.model,
-        #     messages=[SystemMessage(content=self.system_prompt)],
-        #     ttl="3600s"  # Cache expiry time in seconds
-        # )
-        
+
         self.agent_executor = self.init_agent(model=self.model, 
                                               agent_config=self.agent_config)
-        
-
-        # image_data = self.agent_executor.get_graph().draw_mermaid_png()
-
-        # # 2. Open a file in 'wb' (write binary) mode and save
-        # with open("agent_workflow.png", "wb") as f:
-        #     f.write(image_data)
 
 async def main():
     """

@@ -1,23 +1,16 @@
 import os
 from datetime import datetime
 from typing import AsyncGenerator, Optional
-from sqlalchemy import ForeignKey, Text, DateTime, String, URL
+from sqlalchemy import ForeignKey, Text, DateTime, String
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-DATABASE_URL: str = os.environ.get("DATABASE_URL", "postgresql+asyncpg://user:pass@localhost:5432/chhotu_db")
+DATABASE_URL: str | None = os.environ.get("DATABASE_URL")
+if not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL environment variable must be set.")
 
 engine = create_async_engine(DATABASE_URL, echo=False)
 AsyncSessionLocal = async_sessionmaker(bind=engine, expire_on_commit=False)
-
-url = URL.create(
-    drivername="postgresql",
-    username=os.environ.get("POSTGRES_USER"),
-    password=os.environ.get("POSTGRES_PASSWORD"),
-    host=os.environ.get("POSTGRES_HOST"),
-    database=os.environ.get("POSTGRES_DB"),
-    port=os.environ.get("POSTGRES_PORT"),
-)
 
 
 class Base(DeclarativeBase):
