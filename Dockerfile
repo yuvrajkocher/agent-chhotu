@@ -19,6 +19,7 @@ COPY pyproject.toml uv.lock README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-install-project --no-dev
 
+RUN uv pip show mlflow
 # ==============================================================================
 # Stage 2: Runtime Stage
 # Lean Python 3.13 Debian Bookworm slim runtime
@@ -36,7 +37,8 @@ COPY --from=builder /app/.venv/lib/python3.13/site-packages/ /usr/local/lib/pyth
 
 # Copy the application source files into the container
 COPY . /app
-
+RUN pip show mlflow
 # Run the CLI application
-CMD ["python", "main.py"]
+#CMD ["python", "-m", "mlflow" ,"server", "--port", "5000", "&&", "python", "main.py"]
+CMD python -m mlflow server --host 0.0.0.0 --port 5000 & sleep 3 && python main.py
 

@@ -7,7 +7,7 @@ import os
 from collections.abc import Callable
 from typing import override
 
-import mlflow
+# import mlflow
 from async_lru import alru_cache
 from dotenv import load_dotenv
 from functools import lru_cache
