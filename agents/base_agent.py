@@ -170,22 +170,24 @@ class BaseAgent(ABC):
             "configurable": {"thread_id": thread_id},
             "recursion_limit": limit,
         }
+        final_response: str | None = None
         try:
             async for step in self.agent_executor.astream(
                 {"messages": [{"role": "user", "content": query}]},
                 config=config,
             ):
-                    
                 for update in step.values():
                     for message in update.get("messages", []):
-                        # message.pretty_print()
-
                         if isinstance(message, AIMessage):
-                            if message.text:
+                            # Skip intermediate tool-calling turns that include preamble text
+                            if message.text and not getattr(message, "tool_calls", None):
                                 logger.info(f"Token Usage: {message.usage_metadata}")
-                                return message.text
+                                final_response = message.text
                         else:
                             message.pretty_print()
+
+            if final_response is not None:
+                return final_response
 
             raise AgentExecutionError(
                 f"{self.agent_type.value} agent completed without producing a text response."
